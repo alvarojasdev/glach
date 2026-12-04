@@ -1,0 +1,14 @@
+# Same line endings (LF) on macOS, Linux and Windows. Prisma checks migration files byte by byte,
+# and the files are also used inside Linux containers.
+* text=auto eol=lf
+
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.webp binary
+*.ico binary
+*.pdf binary
+
+# Windows scripts need CRLF
+*.bat text eol=crlf
+*.ps1 text eol=crlf

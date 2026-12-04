@@ -14,6 +14,10 @@ docker compose up --build
 
 `docker compose` starts `db`, applies Prisma migrations through the one-shot `migrate` service, then starts `app`.
 
+## Windows (one file)
+
+Double-click `GLACH.bat`: a menu starts, updates, stops or resets the app, running everything in Docker (build, migrations, and the seed or the `respaldo/` backup when the database is empty). Steps for non-technical users: [LEEME-WINDOWS.md](LEEME-WINDOWS.md).
+
 ## Local development (fast)
 
 Needs Node 22 (`nvm use`) and Docker running. One command starts everything:
