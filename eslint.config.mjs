@@ -12,6 +12,23 @@ const compat = new FlatCompat({
 const eslintConfig = [
   ...compat.extends("next/core-web-vitals", "next/typescript"),
   {
+    // Services hold the business logic and must stay usable from any transport (web, API, jobs).
+    files: ["src/modules/*/services/**/*.ts", "src/shared/auth/session-store.ts", "src/shared/audit/**/*.ts"],
+    rules: {
+      "no-restricted-imports": [
+        "error",
+        {
+          patterns: [
+            {
+              group: ["next", "next/*", "react", "react-dom"],
+              message: "Services cannot depend on Next.js or React. Keep transport code in actions, pages or routes.",
+            },
+          ],
+        },
+      ],
+    },
+  },
+  {
     ignores: [
       "node_modules/**",
       ".next/**",

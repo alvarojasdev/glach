@@ -1,0 +1,437 @@
+// Prisma schema. Models are added module by module.
+// Conventions: English only; tables snake_case plural via @@map; columns snake_case via @map;
+// fields camelCase in code.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ---------------------------------------------------------------------------
+// Module: users
+// ---------------------------------------------------------------------------
+
+/// Where a role applies: GLOBAL roles reach every lodge, LODGE roles are limited to the user's lodge.
+enum RoleScope {
+  GLOBAL
+  LODGE
+
+  @@map("role_scope")
+}
+
+enum Degree {
+  PROFANE // not initiated yet
+  APPRENTICE
+  FELLOW_CRAFT
+  MASTER_MASON
+
+  @@map("degree")
+}
+
+enum OfficeScope {
+  GRAND // Grand Lodge office, not tied to a lodge
+  LODGE // Office inside a single lodge
+
+  @@map("office_scope")
+}
+
+/// SYMBOLIC lodges are the base lodges; CAPITULAR lodges are the chapters a symbolic member may also join.
+enum LodgeType {
+  SYMBOLIC
+  CAPITULAR
+
+  @@map("lodge_type")
+}
+
+enum LodgeStatus {
+  ACTIVE
+  SUSPENDED
+  DORMANT
+
+  @@map("lodge_status")
+}
+
+enum UserStatus {
+  INVITED // created, has not set a password yet
+  ACTIVE
+  SUSPENDED
+  DECEASED
+  DISABLED
+
+  @@map("user_status")
+}
+
+enum TokenType {
+  INVITATION
+  PASSWORD_RESET
+
+  @@map("token_type")
+}
+
+/// Organization a lodge belongs to: GLACH (symbolic lodges) or the Gran Logia de Marca (capitular lodges).
+model GrandBody {
+  id        String  @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  code      String  @unique
+  name      String
+  shortName String  @map("short_name")
+  /// Public path of its emblem; null when there is none yet.
+  logoUrl   String? @map("logo_url")
+  /// Storage key of an uploaded emblem; takes precedence over logoUrl.
+  logoKey   String? @map("logo_key")
+
+  lodges Lodge[]
+
+  @@map("grand_bodies")
+}
+
+model Lodge {
+  id          String      @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  number      Int?
+  name        String
+  valley      String?
+  type        LodgeType   @default(SYMBOLIC)
+  grandBodyId String      @map("grand_body_id") @db.Uuid
+  /// Storage key of the lodge image (emblem or photo); null when none was uploaded.
+  imageKey    String?     @map("image_key")
+  status      LodgeStatus @default(ACTIVE)
+  foundedAt   DateTime?   @map("founded_at") @db.Date
+  createdAt   DateTime    @default(now()) @map("created_at")
+  updatedAt   DateTime    @updatedAt @map("updated_at")
+
+  grandBody        GrandBody            @relation(fields: [grandBodyId], references: [id])
+  users            User[]               @relation("UserSymbolicLodge")
+  capitularMembers UserCapitularLodge[]
+  administrator    User?                @relation("UserAdminLodge")
+  userOffices      UserOffice[]
+  offices          Office[]
+  lodgeRoles       LodgeRole[]
+  eventLinks       EventLodge[]
+
+  @@unique([number, valley])
+  @@index([grandBodyId])
+  @@map("lodges")
+}
+
+model User {
+  id                           String     @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  /// Symbolic lodge (type SYMBOLIC). Required for lodge-scoped roles (enforced by a trigger).
+  lodgeId                      String?    @map("lodge_id") @db.Uuid
+  /// Lodge this user administers (any type). One administrator per lodge; the lodge may differ from the memberships.
+  adminLodgeId                 String?    @unique @map("admin_lodge_id") @db.Uuid
+  email                        String
+  passwordHash                 String?    @map("password_hash")
+  firstName                    String     @map("first_name")
+  lastName                     String     @map("last_name")
+  /// Identity document, free text (Chilean RUT, DNI, passport...).
+  nationalId                   String?    @unique @map("national_id")
+  /// Registration / membership number.
+  registrationNumber           String?    @map("registration_number")
+  birthDate                    DateTime?  @map("birth_date") @db.Date
+  initiationDate               DateTime?  @map("initiation_date") @db.Date
+  birthPlace                   String?    @map("birth_place")
+  nationality                  String?
+  maritalStatus                String?    @map("marital_status")
+  profession                   String?
+  phone                        String?
+  city                         String?
+  address                      String?
+  notes                        String?
+  /// Close relative to contact in case of need.
+  emergencyContactName         String?    @map("emergency_contact_name")
+  emergencyContactRelationship String?    @map("emergency_contact_relationship")
+  emergencyContactPhone        String?    @map("emergency_contact_phone")
+  emergencyContactEmail        String?    @map("emergency_contact_email")
+  emergencyContactAddress      String?    @map("emergency_contact_address")
+  roleId                       Int        @map("role_id")
+  degree                       Degree     @default(APPRENTICE)
+  status                       UserStatus @default(INVITED)
+  lastLoginAt                  DateTime?  @map("last_login_at")
+  createdAt                    DateTime   @default(now()) @map("created_at")
+  updatedAt                    DateTime   @updatedAt @map("updated_at")
+
+  lodge               Lodge?               @relation("UserSymbolicLodge", fields: [lodgeId], references: [id])
+  adminLodge          Lodge?               @relation("UserAdminLodge", fields: [adminLodgeId], references: [id])
+  role                Role                 @relation(fields: [roleId], references: [id])
+  offices             UserOffice[]
+  capitularLodges     UserCapitularLodge[]
+  lodgeRoles          UserLodgeRole[]
+  tokens              UserToken[]
+  sessions            Session[]
+  auditLogs           AuditLog[]
+  createdEvents       LodgeEvent[]
+  eventParticipations EventParticipant[]
+  libraryFiles        LibraryFile[]
+
+  @@index([lodgeId, status])
+  @@index([roleId])
+  @@map("users")
+}
+
+/// Editable catalog of system roles. A role grants permissions through the can* flags; its scope decides
+/// whether they apply to every lodge (GLOBAL) or only the user's own (LODGE). Base roles are is_system:
+/// they cannot be deleted. SUPER_ADMIN is a hidden system account role and is never assignable.
+model Role {
+  id                Int       @id @default(autoincrement())
+  code              String    @unique
+  name              String
+  scope             RoleScope
+  sortOrder         Int       @map("sort_order")
+  isSystem          Boolean   @default(false) @map("is_system")
+  canManageUsers    Boolean   @default(false) @map("can_manage_users")
+  canManageLodges   Boolean   @default(false) @map("can_manage_lodges")
+  canManageAgenda   Boolean   @default(false) @map("can_manage_agenda")
+  canManageLibrary  Boolean   @default(false) @map("can_manage_library")
+  canManageCatalogs Boolean   @default(false) @map("can_manage_catalogs")
+
+  users        User[]
+  libraryFiles LibraryFileRole[]
+
+  @@map("roles")
+}
+
+/// Capitular lodges a user belongs to (0..N). The symbolic lodge is users.lodge_id.
+model UserCapitularLodge {
+  userId    String   @map("user_id") @db.Uuid
+  lodgeId   String   @map("lodge_id") @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at")
+
+  user  User  @relation(fields: [userId], references: [id], onDelete: Cascade)
+  lodge Lodge @relation(fields: [lodgeId], references: [id], onDelete: Cascade)
+
+  @@id([userId, lodgeId])
+  @@index([lodgeId])
+  @@map("user_capitular_lodges")
+}
+
+/// Catalog of offices (Grand Lodge and lodge). Seeded by the migration; extendable with new rows.
+model Office {
+  id        Int         @id @default(autoincrement())
+  code      String      @unique
+  name      String
+  scope     OfficeScope
+  sortOrder Int         @map("sort_order")
+  /// NULL for GRAND offices; LODGE offices belong to one lodge (symbolic or capitular).
+  lodgeId   String?     @map("lodge_id") @db.Uuid
+
+  lodge        Lodge?              @relation(fields: [lodgeId], references: [id])
+  userOffices  UserOffice[]
+  libraryFiles LibraryFileOffice[]
+
+  @@index([lodgeId])
+  @@map("offices")
+}
+
+/// Informational roles defined by a lodge (e.g. Past Master). They grant no permissions.
+model LodgeRole {
+  id        Int    @id @default(autoincrement())
+  lodgeId   String @map("lodge_id") @db.Uuid
+  name      String
+  sortOrder Int    @map("sort_order")
+
+  lodge   Lodge           @relation(fields: [lodgeId], references: [id], onDelete: Cascade)
+  members UserLodgeRole[]
+
+  @@map("lodge_roles")
+}
+
+model UserLodgeRole {
+  userId      String @map("user_id") @db.Uuid
+  lodgeRoleId Int    @map("lodge_role_id")
+
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  lodgeRole LodgeRole @relation(fields: [lodgeRoleId], references: [id])
+
+  @@id([userId, lodgeRoleId])
+  @@index([lodgeRoleId])
+  @@map("user_lodge_roles")
+}
+
+/// Office history: who held which office, where and when. endDate NULL = current term.
+model UserOffice {
+  id        String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId    String    @map("user_id") @db.Uuid
+  officeId  Int       @map("office_id")
+  /// NULL for GRAND offices, required for LODGE offices (enforced by trigger).
+  lodgeId   String?   @map("lodge_id") @db.Uuid
+  startDate DateTime  @map("start_date") @db.Date
+  endDate   DateTime? @map("end_date") @db.Date
+  createdAt DateTime  @default(now()) @map("created_at")
+
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  office Office @relation(fields: [officeId], references: [id])
+  lodge  Lodge? @relation(fields: [lodgeId], references: [id])
+
+  @@index([userId])
+  @@index([lodgeId, officeId])
+  @@map("user_offices")
+}
+
+/// One-time tokens for invitations and password resets. Only the hash is stored.
+model UserToken {
+  id        String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId    String    @map("user_id") @db.Uuid
+  type      TokenType
+  tokenHash String    @unique @map("token_hash")
+  expiresAt DateTime  @map("expires_at")
+  usedAt    DateTime? @map("used_at")
+  createdAt DateTime  @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, type])
+  @@map("user_tokens")
+}
+
+/// Server-side sessions so they can be revoked. Only the token hash is stored.
+model Session {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId    String   @map("user_id") @db.Uuid
+  tokenHash String   @unique @map("token_hash")
+  expiresAt DateTime @map("expires_at")
+  ipAddress String?  @map("ip_address")
+  userAgent String?  @map("user_agent")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([expiresAt])
+  @@map("sessions")
+}
+
+/// Append-only audit trail (updates and deletes are blocked by a trigger).
+model AuditLog {
+  id        BigInt   @id @default(autoincrement())
+  actorId   String?  @map("actor_id") @db.Uuid
+  lodgeId   String?  @map("lodge_id") @db.Uuid
+  action    String
+  entity    String
+  entityId  String?  @map("entity_id")
+  before    Json?
+  after     Json?
+  ipAddress String?  @map("ip_address")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  actor User? @relation(fields: [actorId], references: [id])
+
+  @@index([entity, entityId])
+  @@index([lodgeId, createdAt(sort: Desc)])
+  @@map("audit_logs")
+}
+
+/// Who an event is for. EVERYONE: all members (no lodge). LODGE: every member of `lodgeId`.
+/// SELECTED: only the people listed as participants (possibly none).
+enum EventAudience {
+  EVERYONE
+  LODGE
+  SELECTED
+
+  @@map("event_audience")
+}
+
+enum EventKind {
+  EVENT
+  ACTIVITY
+
+  @@map("event_kind")
+}
+
+/// Calendar entry (agenda module). Date and times are the lodge's local calendar time.
+/// Audience LODGE lists its lodges in `lodges` (one or many); EVERYONE and SELECTED have none.
+model LodgeEvent {
+  id          String        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  audience    EventAudience @default(LODGE)
+  kind        EventKind     @default(EVENT)
+  title       String
+  description String?
+  eventDate   DateTime      @map("event_date") @db.Date
+  /// NULL = all day. endTime requires startTime (enforced by a CHECK in the migration).
+  startTime   DateTime?     @map("start_time") @db.Time(0)
+  endTime     DateTime?     @map("end_time") @db.Time(0)
+  location    String?
+  createdById String?       @map("created_by_id") @db.Uuid
+  createdAt   DateTime      @default(now()) @map("created_at")
+  updatedAt   DateTime      @updatedAt @map("updated_at")
+
+  lodges       EventLodge[]
+  createdBy    User?              @relation(fields: [createdById], references: [id], onDelete: SetNull)
+  participants EventParticipant[]
+
+  @@index([eventDate])
+  @@map("lodge_events")
+}
+
+/// A lodge an event is addressed to (all its members are invited).
+model EventLodge {
+  eventId String @map("event_id") @db.Uuid
+  lodgeId String @map("lodge_id") @db.Uuid
+
+  event LodgeEvent @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  lodge Lodge      @relation(fields: [lodgeId], references: [id])
+
+  @@id([eventId, lodgeId])
+  @@index([lodgeId])
+  @@map("event_lodges")
+}
+
+/// A person attached to an event (e.g. the brother receiving a degree).
+model EventParticipant {
+  eventId String @map("event_id") @db.Uuid
+  userId  String @map("user_id") @db.Uuid
+
+  event LodgeEvent @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  user  User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([eventId, userId])
+  @@index([userId])
+  @@map("event_participants")
+}
+
+/// File in the library (library module). The bytes live in file storage under `storageKey`.
+/// Visibility: SUPER_ADMIN always; otherwise a user whose role is in `roles`, or who currently holds an office in `offices`.
+/// Both lists empty = visible to super admins only.
+model LibraryFile {
+  id           String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  title        String
+  description  String?
+  originalName String   @map("original_name")
+  mimeType     String   @map("mime_type")
+  sizeBytes    Int      @map("size_bytes")
+  storageKey   String   @unique @map("storage_key")
+  uploadedById String?  @map("uploaded_by_id") @db.Uuid
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+
+  uploadedBy User?               @relation(fields: [uploadedById], references: [id], onDelete: SetNull)
+  roles      LibraryFileRole[]
+  offices    LibraryFileOffice[]
+
+  @@index([createdAt])
+  @@map("library_files")
+}
+
+model LibraryFileRole {
+  fileId String @map("file_id") @db.Uuid
+  roleId Int    @map("role_id")
+
+  file LibraryFile @relation(fields: [fileId], references: [id], onDelete: Cascade)
+  role Role        @relation(fields: [roleId], references: [id])
+
+  @@id([fileId, roleId])
+  @@map("library_file_roles")
+}
+
+model LibraryFileOffice {
+  fileId   String @map("file_id") @db.Uuid
+  officeId Int    @map("office_id")
+
+  file   LibraryFile @relation(fields: [fileId], references: [id], onDelete: Cascade)
+  office Office      @relation(fields: [officeId], references: [id])
+
+  @@id([fileId, officeId])
+  @@map("library_file_offices")
+}

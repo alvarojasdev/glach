@@ -1,0 +1,72 @@
+erDiagram
+    lodges |o--o{ users : "home lodge"
+    lodges |o--o{ user_offices : "lodge offices"
+    users ||--o{ user_offices : "holds"
+    offices ||--o{ user_offices : "defines"
+    users ||--o{ user_tokens : "has"
+    users ||--o{ sessions : "has"
+    users |o--o{ audit_logs : "acts"
+
+    lodges {
+        uuid id PK
+        int number
+        string name
+        string valley
+        lodge_status status
+        date founded_at
+    }
+    users {
+        uuid id PK
+        uuid lodge_id FK "required for lodge roles"
+        string email UK "unique ignoring case"
+        string password_hash
+        string first_name
+        string last_name
+        string national_id UK
+        system_role role
+        degree degree
+        user_status status
+        timestamp last_login_at
+    }
+    offices {
+        int id PK
+        string code UK
+        string name
+        office_scope scope "GRAND or LODGE"
+        int sort_order
+    }
+    user_offices {
+        uuid id PK
+        uuid user_id FK
+        int office_id FK
+        uuid lodge_id FK "null for GRAND offices"
+        date start_date
+        date end_date "null = current term"
+    }
+    user_tokens {
+        uuid id PK
+        uuid user_id FK
+        token_type type
+        string token_hash UK
+        timestamp expires_at
+        timestamp used_at
+    }
+    sessions {
+        uuid id PK
+        uuid user_id FK
+        string token_hash UK
+        timestamp expires_at
+        string ip_address
+        string user_agent
+    }
+    audit_logs {
+        bigint id PK
+        uuid actor_id FK
+        uuid lodge_id
+        string action
+        string entity
+        string entity_id
+        json before
+        json after
+        string ip_address
+    }
